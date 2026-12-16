@@ -1,0 +1,60 @@
+name: Kayef Web Regression
+
+on:
+  pull_request: # smoke on every pull request
+  schedule:
+    - cron: '0 1 * * *' # nightly full regression (01:00 UTC)
+  workflow_dispatch: # manual run: Actions > Kayef Web Regression > Run workflow
+    inputs:
+      tag:
+        description: 'Tag to run (@smoke or @regression)'
+        default: '@regression'
+        type: string
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      BASE_URL: ${{ secrets.BASE_URL }}
+      ADMIN_USER: ${{ secrets.ADMIN_USER }}
+      ADMIN_PASS: ${{ secrets.ADMIN_PASS }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - run: npx playwright install --with-deps chromium
+
+      - name: Select grep tag for event
+        id: grep_tag
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "tag=@smoke" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event_name }}" = "schedule" ]; then
+            echo "tag=@regression" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${{ inputs.tag || '@regression' }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run tests
+        run: npx playwright test --grep "${{ steps.grep_tag.outputs.tag }}"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-results
+          path: test-results/
+          retention-days: 14
